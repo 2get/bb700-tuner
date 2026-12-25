@@ -101,7 +101,7 @@ unsafe fn for_each_service(target: DeviceId, mut f: impl FnMut(CFTypeRef)) {
     CFRelease(client);
 }
 
-/// 現在の設定と違うときだけ書き込む。抜き差しで設定は消えるため、定期的に呼ぶ。
+/// 現在の設定と違うときだけ書き込む。抜き差しで設定は消えるため、接続のたびに呼ぶ。
 /// 書き込みに失敗したら false。
 pub fn apply(target: DeviceId, preset: Option<&Preset>) -> bool {
     let pairs = preset.map(Preset::pairs).unwrap_or_default();

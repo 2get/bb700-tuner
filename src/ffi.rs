@@ -29,6 +29,7 @@ extern "C" {
     pub fn CFNumberCreate(a: CFTypeRef, kind: isize, value: *const c_void) -> CFTypeRef;
     pub static kCFBooleanTrue: CFTypeRef;
     pub static kCFBooleanFalse: CFTypeRef;
+    pub fn CFDictionarySetValue(d: CFTypeRef, k: CFTypeRef, v: CFTypeRef);
     pub fn CFArrayGetCount(a: CFTypeRef) -> isize;
     pub fn CFArrayGetValueAtIndex(a: CFTypeRef, i: isize) -> CFTypeRef;
     pub static kCFTypeDictionaryKeyCallBacks: c_void;
@@ -99,6 +100,17 @@ extern "C" {
     pub fn IOHIDEventSystemClientCopyServices(client: CFTypeRef) -> CFTypeRef;
     pub fn IOHIDServiceClientCopyProperty(service: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
     pub fn IOHIDServiceClientSetProperty(service: CFTypeRef, key: CFTypeRef, v: CFTypeRef) -> u8;
+    pub fn IONotificationPortCreate(port: u32) -> *mut c_void;
+    pub fn IONotificationPortGetRunLoopSource(port: *mut c_void) -> CFTypeRef;
+    /// matching は消費(release)される。
+    pub fn IOServiceAddMatchingNotification(
+        port: *mut c_void,
+        kind: *const c_char,
+        matching: CFTypeRef,
+        cb: extern "C" fn(*mut c_void, u32),
+        ctx: *mut c_void,
+        it: *mut u32,
+    ) -> i32;
     pub fn IOHIDRequestAccess(kind: u32) -> u8;
     pub fn IOHIDManagerCreate(a: CFTypeRef, options: u32) -> CFTypeRef;
     pub fn IOHIDManagerSetDeviceMatching(m: CFTypeRef, matching: CFTypeRef);

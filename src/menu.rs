@@ -9,11 +9,18 @@ use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThr
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
+use std::cell::Cell;
+use std::ffi::c_void;
 
 const ENABLED: &str = "enabled";
 const VERTICAL: &str = "flipVertical";
 const HORIZONTAL: &str = "flipHorizontal";
 const BUTTONS: &str = "buttonPreset";
+
+/// 許可の変更を確認する間隔(秒)
+const CHECK_INTERVAL: f64 = 5.0;
+/// 通知の取りこぼしに備えて、すべてを設定し直す間隔(CHECK_INTERVAL の何回ごとか)
+const FULL_SYNC_EVERY: u32 = 12;
 
 const PERMISSION: &str = "\
 スクロールの向きを変えるには、macOS の「システムとアプリの保護の上書き」で、\
@@ -54,6 +61,9 @@ struct Ivars {
     /// イベントタップにも渡すため、プロセス終了まで解放しない。
     remapper: *mut Remapper,
     status: Retained<NSStatusItem>,
+    /// スクロールの反転が必要か(設定がオンか)
+    want_scroll: Cell<bool>,
+    ticks: Cell<u32>,
 }
 
 define_class!(
@@ -76,6 +86,17 @@ define_class!(
     impl Controller {
         #[unsafe(method(tick:))]
         fn tick(&self, _: &NSTimer) {
+            let v = self.ivars();
+            v.ticks.set(v.ticks.get().wrapping_add(1));
+            // SAFETY: sync と同じ。
+            let running = unsafe { (*v.remapper).running() };
+            if v.ticks.get() % FULL_SYNC_EVERY == 0 || (v.want_scroll.get() && trusted(false) != running) {
+                self.sync();
+            }
+        }
+
+        #[unsafe(method(resync:))]
+        fn resync(&self, _: &AnyObject) {
             self.sync();
         }
 
@@ -140,7 +161,7 @@ impl Controller {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let status = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
         let remapper = Box::into_raw(Box::new(Remapper::new(DeviceId::BSTBB700)));
-        let this = Self::alloc(mtm).set_ivars(Ivars { remapper, status });
+        let this = Self::alloc(mtm).set_ivars(Ivars { remapper, status, want_scroll: Cell::new(false), ticks: Cell::new(0) });
         unsafe { msg_send![super(this), init] }
     }
 
@@ -156,8 +177,19 @@ impl Controller {
         self.sync();
     }
 
+    /// 接続直後はまだ設定を受け付けないことがあるので、少し間を空けて何度か設定する。
+    fn device_arrived(&self) {
+        for delay in [0.2, 1.0, 3.0] {
+            // SAFETY: resync: は Controller が実装している。
+            unsafe {
+                NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
+                    delay, self, sel!(resync:), None, false,
+                );
+            }
+        }
+    }
+
     /// 保存された設定と許可の状態を反映し、アイコンを更新する。
-    /// マウスの抜き差しや許可の変更にも追従するよう、定期的に呼ばれる。
     fn sync(&self) {
         let on = enabled();
         let buttons_ok =
@@ -165,6 +197,7 @@ impl Controller {
 
         let (vertical, horizontal) = (flag(VERTICAL, false), flag(HORIZONTAL, false));
         let want_scroll = on && (vertical || horizontal);
+        self.ivars().want_scroll.set(want_scroll);
         let p = self.ivars().remapper;
         // SAFETY: メインスレッドでのみ触り、イベント処理と同時には実行されない。remapper は解放されない。
         let scroll_ok = unsafe {
@@ -186,7 +219,7 @@ impl Controller {
         } else {
             (ns_string!("computermouse"), ns_string!("BB700 Tuner"))
         };
-        // 同じ画像なら差し替えない(定期的に呼ばれるため)
+        // 同じ画像なら差し替えない(何度も呼ばれるため)
         if button.toolTip().as_deref() != Some(label) {
             button.setImage(NSImage::imageWithSystemSymbolName_accessibilityDescription(symbol, Some(label)).as_deref());
             button.setToolTip(Some(label));
@@ -288,6 +321,13 @@ fn alert(mtm: MainThreadMarker, title: &str, detail: &str) {
     alert.runModal();
 }
 
+/// マウスが接続されたときに、メインスレッドで呼ばれる。
+extern "C" fn on_device(ctx: *mut c_void, it: u32) {
+    device::drain(it);
+    // SAFETY: run で渡した Controller。
+    unsafe { &*ctx.cast::<Controller>() }.device_arrived();
+}
+
 pub fn run() -> Result<(), String> {
     let mtm = MainThreadMarker::new().ok_or("メインスレッドで起動してください")?;
     let app = NSApplication::sharedApplication(mtm);
@@ -314,13 +354,27 @@ pub fn run() -> Result<(), String> {
             None,
         );
     }
-    // 許可の変更やマウスの抜き差しに追従する
+    unsafe {
+        // スリープから復帰したときも設定し直す
+        NSWorkspace::sharedWorkspace().notificationCenter().addObserver_selector_name_object(
+            target,
+            sel!(resync:),
+            Some(NSWorkspaceDidWakeNotification),
+            None,
+        );
+        // controller は app.run() が終わるまで生きている
+        let ctx = Retained::as_ptr(&controller).cast_mut().cast();
+        if let Err(e) = device::watch(DeviceId::BSTBB700, on_device, ctx) {
+            eprintln!("エラー: {e}");
+        }
+    }
+    // 許可の変更は通知されないので、定期的に確認する
     let timer = unsafe {
         NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
-            3.0, target, sel!(tick:), None, true,
+            CHECK_INTERVAL, target, sel!(tick:), None, true,
         )
     };
-    timer.setTolerance(1.0);
+    timer.setTolerance(2.0);
     app.run();
     Ok(())
 }

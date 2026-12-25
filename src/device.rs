@@ -1,7 +1,7 @@
 //! HID デバイスの識別。
 
 use crate::ffi::*;
-use std::ffi::{c_char, CStr, CString};
+use std::ffi::{c_char, c_void, CStr, CString};
 use std::ptr::null;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -106,6 +106,49 @@ pub fn list() -> Vec<(DeviceId, String)> {
     out
 }
 
+/// 溜まっている通知を読み切る。読み切らないと次の通知が来ない。戻り値は件数。
+pub fn drain(it: u32) -> usize {
+    let mut n = 0;
+    unsafe {
+        loop {
+            let service = IOIteratorNext(it);
+            if service == 0 {
+                return n;
+            }
+            IOObjectRelease(service);
+            n += 1;
+        }
+    }
+}
+
+/// `target` が接続されるたびに、現在の run loop で `cb(ctx, iterator)` を呼ぶ。
+/// `cb` は iterator を `drain` すること。戻り値は、すでに接続されている HID デバイスの数。
+///
+/// # Safety
+/// `ctx` はプロセス終了まで有効であること。
+pub unsafe fn watch(
+    target: DeviceId,
+    cb: extern "C" fn(*mut c_void, u32),
+    ctx: *mut c_void,
+) -> Result<usize, String> {
+    let matching = IOServiceMatching(c"IOHIDDevice".as_ptr());
+    for (key, value) in [(c"VendorID", target.vendor), (c"ProductID", target.product)] {
+        let key = CFStringCreateWithCString(null(), key.as_ptr(), UTF8);
+        let value = i64::from(value);
+        let value = CFNumberCreate(null(), NUMBER_SINT64, (&raw const value).cast());
+        CFDictionarySetValue(matching, key, value);
+        CFRelease(key);
+        CFRelease(value);
+    }
+    let port = IONotificationPortCreate(0);
+    CFRunLoopAddSource(CFRunLoopGetCurrent(), IONotificationPortGetRunLoopSource(port), kCFRunLoopCommonModes);
+    let mut it = 0;
+    match IOServiceAddMatchingNotification(port, c"IOServiceFirstMatch".as_ptr(), matching, cb, ctx, &mut it) {
+        0 => Ok(drain(it)),
+        e => Err(format!("マウスの接続を監視できません (0x{:08x})", e as u32)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,6 +159,20 @@ mod tests {
         assert_eq!(DeviceId::parse("0x411:0x416"), Some(DeviceId::BSTBB700));
         assert_eq!(DeviceId::parse("0411"), None);
         assert_eq!(DeviceId::parse("xyz:1"), None);
+    }
+
+    /// 実機が必要: cargo test -- --ignored
+    #[test]
+    #[ignore]
+    fn watches_real_device() {
+        extern "C" fn cb(_: *mut c_void, it: u32) {
+            drain(it);
+        }
+        let n = unsafe { watch(DeviceId::BSTBB700, cb, std::ptr::null_mut()) }.unwrap();
+        assert!(n > 0, "BSTBB700 が接続されていません");
+        // 一致条件が効いていて、他のデバイスを拾わないこと
+        let other = DeviceId { vendor: 0x0411, product: 0xffff };
+        assert_eq!(unsafe { watch(other, cb, std::ptr::null_mut()) }, Ok(0));
     }
 
     #[test]
