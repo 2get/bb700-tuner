@@ -27,7 +27,24 @@ Chrome 上のスクロールもこのアプリには届きませんでした。
 
 ## インストール
 
-macOS 13 以降と Rust 1.89 以降が必要です(`brew install rust`)。動作確認は macOS 27.3 だけで行っています。
+macOS 13 以降が対象です。動作確認は macOS 27.3 の Apple シリコン搭載 Mac だけで行っています
+(Intel Mac と macOS 13〜26 では未確認)。
+
+### ダウンロードして使う(Rust は不要)
+
+1. [Releases](https://github.com/2get/bb700-tuner/releases/latest) から `BB700-Tuner-*.zip` をダウンロードして展開します。
+2. `BB700 Tuner.app` を「アプリケーション」フォルダに入れて開きます。
+3. Apple の公証を受けていないため、初回は警告が出ます。警告を閉じ、
+   「システム設定 > プライバシーとセキュリティ」で「このまま開く」を押してください。
+
+メニューバーにマウスのアイコンが出ます。設定はそこから変更します。
+
+配布している zip は、このリポジトリのコードから [GitHub Actions](.github/workflows/build.yml) で作っています。
+ダウンロードしたファイルは、`SHA256SUMS.txt` と `shasum -a 256 BB700-Tuner-*.zip` の結果を比べて確認できます。
+
+### 自分でビルドする
+
+Rust 1.89 以降が必要です(`brew install rust`)。この方法では、初回の警告は基本的に出ません。
 
 ```sh
 git clone https://github.com/2get/bb700-tuner.git
@@ -35,10 +52,9 @@ cd bb700-tuner
 ./build-app.sh --install
 ```
 
-`/Applications/BB700 Tuner.app` に入り、メニューバーにマウスのアイコンが出ます。設定はそこから変更します。
 `--install` を付けなければ、`target/BB700 Tuner.app` を作るだけです。
 
-簡易署名のため、更新するとスクロールの反転に必要な許可はやり直しになります。
+どちらの方法でも簡易署名のため、更新するとスクロールの反転に必要な許可はやり直しになります。
 
 ### 削除
 

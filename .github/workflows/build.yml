@@ -1,0 +1,53 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: macos-latest
+    permissions:
+      contents: write # タグのときに Releases へ公開するため
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust を準備
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: テスト
+        run: cargo test --locked
+      - name: アプリを作る (Apple シリコン + Intel)
+        run: ./build-app.sh --universal
+      - name: zip にまとめて確認
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          app="target/BB700 Tuner.app"
+          lipo "$app/Contents/MacOS/bb700-tuner" -verify_arch arm64 x86_64
+          mkdir dist
+          ditto -c -k --keepParent "$app" "dist/BB700-Tuner-$version.zip"
+          (cd dist && shasum -a 256 *.zip | tee SHA256SUMS.txt)
+          mkdir check && ditto -x -k dist/*.zip check
+          codesign --verify --strict "check/BB700 Tuner.app"
+          "check/BB700 Tuner.app/Contents/MacOS/bb700-tuner" --help
+      - name: Releases に公開
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "$TAG" != "v$version" ]; then
+            echo "タグ $TAG と Cargo.toml の $version が違います" >&2
+            exit 1
+          fi
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "BB700 Tuner $version" --notes-file .github/release-notes.md
